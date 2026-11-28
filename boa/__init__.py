@@ -2,7 +2,7 @@ import contextlib
 import sys
 
 import boa.explorer
-from boa.contracts.base_evm_contract import BoaError
+from boa.contracts.base_evm_contract import BoaError, ContractSizeLimitExceeded
 from boa.contracts.vyper.vyper_contract import check_boa_error_matches
 from boa.dealer import deal
 from boa.debugger import BoaDebug

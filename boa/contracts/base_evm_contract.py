@@ -1,7 +1,9 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple, Optional
 
+import eth.vm.forks.spurious_dragon.computation as spurious_dragon
 from eth.abc import ComputationAPI
+from eth.exceptions import OutOfGas
 
 from boa.contracts.call_trace import TraceFrame
 from boa.contracts.event_decoder import RawLogEntry
@@ -155,6 +157,8 @@ class BoaError(Exception):
 
     @classmethod
     def create(cls, computation: "titanoboa_computation", contract: _BaseEVMContract):
+        if (err := ContractSizeLimitExceeded.from_computation(computation)) is not None:
+            return err
         return cls(computation.call_trace, contract.stack_trace(computation))
 
     # perf TODO: don't materialize the stack trace until we need it,
@@ -175,3 +179,39 @@ class BoaError(Exception):
         call_tree = str(self.call_trace)
         ledge = "=" * 72
         return f"\n{ledge}\n{call_tree}\n{ledge}\n\n{ret}"
+
+
+@dataclass
+class ContractSizeLimitExceeded(BoaError):
+    """
+    Raised when a deployment fails because the runtime code returned by
+    the initcode is larger than the contract size limit (EIP-170).
+    """
+
+    code_size: int
+    limit: int
+
+    @classmethod
+    def from_computation(
+        cls, computation: ComputationAPI
+    ) -> Optional["ContractSizeLimitExceeded"]:
+        if not computation.msg.is_create:
+            return None
+        # py-evm raises OutOfGas when the code size check fails. the
+        # code is erased from `computation.output`, but `_output` keeps it.
+        if not isinstance(computation.error, OutOfGas):
+            return None
+        # read the limit from the module, since `env.evm.patch` can change it
+        limit = spurious_dragon.EIP170_CODE_SIZE_LIMIT
+        code_size = len(computation._output)  # type: ignore[attr-defined]
+        if code_size <= limit:
+            return None
+
+        msg = (
+            "contract deployment failed: runtime code exceeds the contract "
+            f"size limit: {code_size} bytes (limit: {limit} bytes)"
+        )
+        return cls(computation.call_trace, StackTrace([msg]), code_size, limit)
+
+    def __str__(self):
+        return str(self.stack_trace)
