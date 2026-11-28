@@ -466,22 +466,39 @@ class StorageVar:
 
 # data structure to represent the storage variables in a contract
 class StorageModel:
-    def __init__(self, contract):
-        compiler_data = contract.compiler_data
-        # TODO: recurse into imported modules
-        for k, v in contract.module_t.variables.items():
+    def __init__(self, contract, module_t=None, layout=None):
+        if module_t is None:
+            module_t = contract.module_t
+        if layout is None:
+            layout = contract.compiler_data.storage_layout.get("storage_layout", {})
+
+        for k, v in module_t.variables.items():
             is_storage = not (v.is_immutable or v.is_constant or v.is_transient)
             if is_storage:
-                slot = compiler_data.storage_layout["storage_layout"][k]["slot"]
+                slot = layout[k]["slot"]
                 setattr(self, k, StorageVar(contract, slot, v.typ))
+
+        # storage of modules included with `initializes:` is nested under
+        # the module alias in the layout
+        for initializes_info in module_t.initialized_modules:
+            module_info = initializes_info.module_info
+            module_layout = layout.get(module_info.alias)
+            if module_layout is None:  # module has no storage variables
+                continue
+            module_storage = StorageModel(contract, module_info.module_t, module_layout)
+            setattr(self, module_info.alias, module_storage)
 
     def dump(self):
         ret = FrameDetail("storage")
 
         for k, v in vars(self).items():
-            t = v.get(truncate_limit=1024)
-            if t is None:
-                t = "<truncated>"  # too large, truncated
+            if isinstance(v, StorageModel):
+                t = v.dump()
+                t.fn_name = k
+            else:
+                t = v.get(truncate_limit=1024)
+                if t is None:
+                    t = "<truncated>"  # too large, truncated
             ret[k] = t
 
         return ret

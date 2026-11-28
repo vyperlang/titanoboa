@@ -101,6 +101,38 @@ print(contract._storage.balances.slot)  # 1
 print(contract._storage.total_supply.slot)  # 2
 ```
 
+### Module Storage
+
+Storage of modules included with `initializes:` is available under the module's import alias, including modules nested inside other modules:
+
+```vyper
+# counter.vy
+count: uint256
+
+@internal
+def bump():
+    self.count += 1
+```
+
+```python
+src = """
+import counter as c
+initializes: c
+
+@external
+def go():
+    c.bump()
+"""
+contract = boa.loads(src)
+contract.go()
+
+print(contract._storage.c.count.get())  # 1
+print(contract._storage.c.count.slot)  # 0
+print(contract._storage.dump())  # <storage: c=<c: count=1>>
+```
+
+A module referenced with `uses:` is not repeated under the module that uses it: its storage appears once, under the module that initializes it. Modules with no storage at all (neither their own variables nor modules they initialize) are left out.
+
 ## Eval - Execute Arbitrary Vyper Code
 
 The `eval` method allows execution of arbitrary Vyper expressions within a contract's context:
