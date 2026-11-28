@@ -1,4 +1,7 @@
+import pytest
+
 import boa
+from boa import ContractSizeLimitExceeded
 
 
 def test_decode_struct():
@@ -335,3 +338,23 @@ def __init__():
     c = boa.loads(code, sender=custom_sender)
 
     assert c._storage.creator.get() == custom_sender
+
+
+def test_deploy_oversized_contract():
+    # the runtime code holds the blob, so it is larger than the
+    # EIP-170 limit of 24576 bytes
+    blob = "ab" * 25_000
+    code = f"""
+X: constant(Bytes[25000]) = x"{blob}"
+
+@external
+def foo() -> Bytes[25000]:
+    return X
+    """
+    with pytest.raises(ContractSizeLimitExceeded) as e:
+        boa.loads(code)
+
+    assert e.value.limit == 24576
+    assert e.value.code_size > 25_000
+    assert "exceeds the contract size limit" in str(e.value)
+    assert f"{e.value.code_size} bytes (limit: 24576 bytes)" in str(e.value)
