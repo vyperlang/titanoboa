@@ -5,6 +5,8 @@ from vyper.semantics.types import (
     BytesM_T,
     BytesT,
     DArrayT,
+    DecimalT,
+    FlagT,
     IntegerT,
     InterfaceT,
     SArrayT,
@@ -75,6 +77,13 @@ def decode_vyper_object(mem, typ):
         if typ.is_signed:
             return unsigned_to_signed(ret, 256)
         return ret
+    if isinstance(typ, FlagT):
+        # match external return values, which decode flags as the bitmask
+        return int.from_bytes(mem[:32], "big")
+    if isinstance(typ, DecimalT):
+        # match external return values, which decode decimals as the
+        # scaled signed integer (e.g. 3.14 -> 31400000000)
+        return unsigned_to_signed(int.from_bytes(mem[:32], "big"), 256)
     if isinstance(typ, BytesT):
         length = _get_length(mem[:32], typ.length)
         return mem[32 : 32 + length].tobytes()
