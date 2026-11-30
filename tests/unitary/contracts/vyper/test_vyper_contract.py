@@ -80,6 +80,38 @@ def __init__():
     assert c._storage.ys.get() == {1: {2: 3}, 2: {3: 4, 6: 7}}
 
 
+def test_decode_flag_and_decimal():
+    code = """
+#pragma enable-decimals
+
+flag Roles:
+    ADMIN
+    USER
+    GUEST
+
+role: public(Roles)
+d: public(decimal)
+neg: public(decimal)
+
+@deploy
+def __init__():
+    self.role = Roles.ADMIN | Roles.GUEST
+    self.d = 3.1415
+    self.neg = -2.5
+"""
+    c = boa.loads(code)
+
+    # flags and decimals decode the same way as external return values:
+    # flags as the raw bitmask, decimals as the scaled signed integer
+    assert c._storage.role.get() == c.role() == 0b101
+    assert c._storage.d.get() == c.d() == 31415000000
+    assert c._storage.neg.get() == c.neg() == -25000000000
+
+    dump = repr(c._storage.dump())
+    assert "unimplemented decoder" not in dump
+    assert dump == "<storage: role=5, d=31415000000, neg=-25000000000>"
+
+
 def test_self_destruct():
     code = """
 @external
