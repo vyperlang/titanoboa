@@ -20,8 +20,17 @@ from vyper.semantics.analysis.local import analyze_functions
 from vyper.semantics.analysis.module import ModuleAnalyzer, _analyze_call_graph
 from vyper.semantics.analysis.utils import get_exact_type_from_node
 from vyper.semantics.namespace import get_namespace
+from vyper.semantics.types import (
+    TYPE_T,
+    DArrayT,
+    FlagT,
+    SArrayT,
+    StructT,
+    TupleT,
+    VyperType,
+)
 from vyper.semantics.types.function import ContractFunctionT
-from vyper.semantics.types.module import ModuleT
+from vyper.semantics.types.module import InterfaceT, ModuleT
 from vyper.utils import OrderedSet
 from vyper.venom import generate_assembly_experimental
 
@@ -254,12 +263,55 @@ def generate_bytecode_for_arbitrary_stmt(
             with contract.override_vyper_namespace():
                 try:
                     ast_typ = get_exact_type_from_node(ast.value)
-                    return_type = f"{ast_typ}"
+                    return_type = _type_to_annotation(ast_typ, get_namespace())
                 except InvalidType:
                     pass
 
     wrapper_code = generate_source_for_arbitrary_stmt(source_code, return_type)
     return compile_vyper_function(wrapper_code, contract)
+
+
+def _type_to_annotation(typ: VyperType, namespace) -> str:
+    """Render `typ` as a type annotation which resolves to `typ` in
+    `namespace`. `str(typ)` is not always valid source: an interface
+    imported from a .vyi file stringifies as its file path (`IFoo.vyi`),
+    and a struct from an imported module drops the module prefix."""
+    if isinstance(typ, (InterfaceT, StructT, FlagT)):
+        path = _find_user_type(typ, namespace)
+        if path is not None:
+            return path
+    elif isinstance(typ, DArrayT):
+        value_type = _type_to_annotation(typ.value_type, namespace)
+        return f"DynArray[{value_type}, {typ.length}]"
+    elif isinstance(typ, SArrayT):
+        value_type = _type_to_annotation(typ.value_type, namespace)
+        return f"{value_type}[{typ.length}]"
+    elif isinstance(typ, TupleT):
+        members = [_type_to_annotation(t, namespace) for t in typ.member_types]
+        if len(members) == 1:
+            return f"({members[0]},)"
+        return f"({', '.join(members)})"
+
+    return str(typ)
+
+
+def _find_user_type(typ: VyperType, members) -> Optional[str]:
+    # search for the name bound to `typ`, descending into modules and
+    # interfaces, which can be used as namespaces in annotations
+    # (e.g. `lib.MyStruct`)
+    for name, member in members.items():
+        if hasattr(member, "module_t"):  # ModuleInfo
+            member = member.module_t
+        if isinstance(member, TYPE_T):
+            member = member.typedef
+        if member is typ:
+            return name
+        if not isinstance(member, (ModuleT, InterfaceT)):
+            continue
+        path = _find_user_type(typ, member._helper.members)
+        if path is not None:
+            return f"{name}.{path}"
+    return None
 
 
 def generate_source_for_arbitrary_stmt(
