@@ -32,6 +32,7 @@ from vyper.compiler.settings import OptimizationLevel, anchor_settings
 from vyper.exceptions import VyperException
 from vyper.ir.optimizer import optimize
 from vyper.semantics.types import AddressT, DArrayT, HashMapT, SArrayT, StructT, TupleT
+from vyper.semantics.types.function import ContractFunctionT
 from vyper.utils import method_id
 
 from boa import BoaError
@@ -49,6 +50,7 @@ from boa.contracts.vyper.compiler_utils import (
     compile_vyper_function,
     generate_bytecode_for_arbitrary_stmt,
     generate_bytecode_for_internal_fn,
+    internal_fn_wrapper_name,
 )
 from boa.contracts.vyper.decoder_utils import (
     ByteAddressableStorage,
@@ -1137,27 +1139,78 @@ class VyperTraceSource(TraceSource):
         self.method_id = method_id
 
     def __str__(self):
-        return f"{self.contract.contract_name}.{self.func_t.name}:{self.node.lineno}"
+        if self._func_t_helper is None:
+            fn_name = "0x" + bytes(self.method_id).hex()
+        else:
+            fn_name = self.func_t.name
+        return f"{self.contract.contract_name}.{fn_name}:{self.node.lineno}"
 
     def __repr__(self):
         return repr(self.node)
 
     @cached_property
-    def _func_t_helper(self):
-        method_id_int = int(self.method_id.hex(), 16)
-        for fn_t in self.contract.compiler_data.global_ctx.exposed_functions:
-            for schema, id_ in fn_t.method_ids.items():
-                if id_ == method_id_int:
-                    return schema, fn_t
+    def _func_t_helper(self) -> Optional[tuple[str, ContractFunctionT]]:
+        """
+        Find the function that the calldata dispatches to.
+        Returns a tuple of (args abi type, function type), or None if the
+        function cannot be determined.
+        """
+        module_t = self.contract.compiler_data.global_ctx
+        selector = bytes(self.method_id)
+
+        if len(selector) == 4:
+            candidates = list(module_t.exposed_functions)
+            # functions which are not part of the module, e.g. functions
+            # added with `inject_function()`
+            fn_ast = get_fn_ancestor_from_node(self.node)
+            if fn_ast is not None and "func_type" in fn_ast._metadata:
+                fn_t = fn_ast._metadata["func_type"]
+                if fn_t.is_external and fn_t not in candidates:
+                    candidates.append(fn_t)
+
+            selector_int = int.from_bytes(selector, "big")
+            for fn_t in candidates:
+                for schema, id_ in fn_t.method_ids.items():
+                    if id_ == selector_int:
+                        return schema.removeprefix(fn_t.name), fn_t
+
+            # internal functions are called through a generated external
+            # wrapper which takes the same arguments
+            for fn_t in module_t.functions.values():
+                if not fn_t.is_internal:
+                    continue
+                wrapper_name = internal_fn_wrapper_name(fn_t.name)
+                for schema in fn_t.method_ids:
+                    args_abi_type = schema.removeprefix(fn_t.name)
+                    if method_id(wrapper_name + args_abi_type) == selector:
+                        return args_abi_type, fn_t
+
+        # no function matches the calldata, it is dispatched to __default__
+        for fn_t in module_t.exposed_functions:
+            if fn_t.is_fallback:
+                return "()", fn_t
+
+        return None
 
     @property
     def func_t(self):
+        assert self._func_t_helper is not None
         return self._func_t_helper[1]
 
     @cached_property
     def args_abi_type(self) -> str:
-        schema, fn_t = self._func_t_helper
-        return schema.replace(f"{fn_t.name}(", "(")
+        assert self._func_t_helper is not None
+        return self._func_t_helper[0]
+
+    def _format_input(self, input_: bytes):
+        if self._func_t_helper is None:
+            return ""
+        return super()._format_input(input_)
+
+    def _format_output(self, output: bytes):
+        if self._func_t_helper is None:
+            return "0x" + output.hex()
+        return super()._format_output(output)
 
     @cached_property
     def _argument_names(self) -> list[str]:

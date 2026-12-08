@@ -304,3 +304,90 @@ def test_with_dev(n: uint256):
 
     with boa.reverts("Value too low"):
         contract2.test_with_dev(50)  # Should revert
+
+
+def _call_trace_line(error):
+    # first line of the call trace, without the gas prefix
+    text = str(error)
+    assert "str() failed" not in text
+    return str(error.call_trace).split("] ", 2)[-1].splitlines()[0]
+
+
+def test_trace_internal_function_revert():
+    # https://github.com/vyperlang/titanoboa/issues/340
+    code = """
+@internal
+def _check(y: uint256):
+    raise "inner boom"
+
+@internal
+def func_0(x: uint256, z: bool = True) -> uint256:
+    if x == 7:
+        raise "boom"
+    self._check(x)
+    return x
+"""
+    c = boa.loads(code)
+
+    with pytest.raises(BoaError) as error_context:
+        c.internal.func_0(7)
+    assert _call_trace_line(error_context.value) == ("<unknown>.func_0:9(x = 7) <boom>")
+
+    # the frame is labelled with the called function and its arguments,
+    # even though the revert happens in a nested internal function
+    with pytest.raises(BoaError) as error_context:
+        c.internal.func_0(8, False)
+    assert _call_trace_line(error_context.value) == (
+        "<unknown>.func_0:4(x = 8, z = False) <inner boom>"
+    )
+
+
+def test_trace_default_function_revert():
+    # https://github.com/vyperlang/titanoboa/issues/339
+    code = """
+@external
+@pure
+def __default__() -> uint256:
+    raise
+"""
+    c = boa.loads(code)
+
+    with pytest.raises(BoaError) as error_context:
+        c.__default__()
+    assert _call_trace_line(error_context.value) == "<unknown>.__default__:5() <0x>"
+
+    # calldata with a selector that matches no function also goes to __default__
+    caller = boa.loads(
+        """
+@external
+def call(target: address):
+    raw_call(target, method_id("missing()"))
+"""
+    )
+    with pytest.raises(BoaError) as error_context:
+        caller.call(c.address)
+    child_line = str(error_context.value.call_trace).splitlines()[1]
+    assert child_line.endswith("<unknown>.__default__:5() <0x>")
+
+
+def test_trace_injected_function_revert():
+    c = boa.loads(
+        """
+@external
+def foo():
+    pass
+"""
+    )
+    c.inject_function(
+        """
+@external
+def injected(a: uint256):
+    raise "injected boom"
+"""
+    )
+
+    with pytest.raises(BoaError) as error_context:
+        c.inject.injected(3)
+    assert _call_trace_line(error_context.value) == (
+        "<unknown>.injected:4(a = 3) <injected boom>"
+    )
