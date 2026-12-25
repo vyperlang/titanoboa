@@ -93,3 +93,28 @@ def decode_log(
             args_ix += 1
 
     return tuple_typ(*xs)
+
+
+def decode_logs(env, entries, strict=True) -> list["RawLogEntry | NamedTuple"]:
+    # py-evm log format is (log_id, address, topics, data)
+    # sort on log_id
+    entries = sorted(entries)
+
+    ret: list["RawLogEntry | NamedTuple"] = []
+    for e in entries:
+        log_entry = RawLogEntry(*e)
+        c = env.lookup_contract(log_entry.address)
+        decoded_log = None
+        if c is not None:
+            try:
+                decoded_log = c.decode_log(log_entry)
+            except Exception as exc:
+                if strict:
+                    raise exc
+
+        if decoded_log is None:  # decoding unsuccessful
+            ret.append(log_entry)
+        else:
+            ret.append(decoded_log)
+
+    return ret

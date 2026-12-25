@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, NamedTuple, Optional
 from eth.abc import ComputationAPI
 
 from boa.contracts.call_trace import TraceFrame
-from boa.contracts.event_decoder import RawLogEntry
+from boa.contracts.event_decoder import RawLogEntry, decode_logs
 from boa.environment import Env
 from boa.util.abi import Address
 from boa.util.exceptions import strip_internal_frames
@@ -76,29 +76,7 @@ class _BaseEVMContract:
 
         entries = self._get_logs(computation, include_child_logs)
 
-        # py-evm log format is (log_id, topics, data)
-        # sort on log_id
-        entries = sorted(entries)
-
-        ret: list["RawLogEntry | NamedTuple"] = []
-        for e in entries:
-            log_entry = RawLogEntry(*e)
-            logger_address = log_entry.address
-            c = self.env.lookup_contract(logger_address)
-            decoded_log = None
-            if c is not None:
-                try:
-                    decoded_log = c.decode_log(log_entry)
-                except Exception as exc:
-                    if strict:
-                        raise exc
-
-            if decoded_log is None:  # decoding unsuccessful
-                ret.append(log_entry)
-            else:
-                ret.append(decoded_log)
-
-        return ret
+        return decode_logs(self.env, entries, strict=strict)
 
 
 class StackTrace(list):  # list[str|ErrorDetail]
