@@ -12,6 +12,7 @@ from typing import Any, Optional, TypeAlias
 import eth.constants as constants
 from eth_typing import Address as PYEVM_Address  # it's just bytes.
 
+from boa.contracts.event_decoder import decode_logs, event_matches
 from boa.rpc import RPC, EthereumRPC
 from boa.util.abi import Address
 from boa.vm.gas_meters import GasMeter, NoGasMeter, ProfilingGasMeter
@@ -42,6 +43,9 @@ class Env:
         self.sstore_trace: dict = {}
 
         self._gas_tracker = 0
+
+        # one list of computations per active `expect_event()` block
+        self._log_recorders = []
 
         self.nickname = "pyevm"
 
@@ -214,6 +218,32 @@ class Env:
             raise ValueError(f"{self}.eoa not defined!")
         return Address(sender)
 
+    @contextlib.contextmanager
+    def expect_event(self, event: str, /, *args, **kwargs):
+        computations: list = []
+        self._log_recorders.append(computations)
+        try:
+            yield
+        finally:
+            self._log_recorders.pop()
+
+        # decode after the block, contracts deployed in it are registered by now
+        logs = [
+            log
+            for c in computations
+            for log in decode_logs(self, c.get_raw_log_entries(), strict=False)
+        ]
+        if any(event_matches(log, event, args, kwargs) for log in logs):
+            return
+
+        fields = [repr(a) for a in args] + [f"{k}={v!r}" for k, v in kwargs.items()]
+        msg = f"Expected event {event}({', '.join(fields)}), but got: "
+        raise ValueError(msg + (", ".join(str(log) for log in logs) or "no events"))
+
+    def _record_logs(self, computation):
+        for computations in self._log_recorders:
+            computations.append(computation)
+
     def _update_gas_used(self, gas_used: int):
         self._gas_tracker += gas_used
 
@@ -252,6 +282,8 @@ class Env:
 
         if computation._gas_meter_class != NoGasMeter:
             self._update_gas_used(computation.get_gas_used())
+
+        self._record_logs(computation)
 
         return target_address, computation
 
@@ -341,6 +373,9 @@ class Env:
 
             if ret._gas_meter_class != NoGasMeter:
                 self._update_gas_used(ret.get_gas_used())
+
+            if not simulate:
+                self._record_logs(ret)
 
             return ret
 

@@ -181,3 +181,42 @@ def test_deployments_db_migration(temp_legacy_db_path):
     cursor = db.db.execute("PRAGMA table_info(deployments);")
     columns = [col[1] for col in cursor.fetchall()]
     assert "filename" in columns
+
+
+def test_expect_event(accounts, monkeypatch):
+    event_code = """
+event Foo:
+    x: uint256
+
+@deploy
+def __init__(x: uint256):
+    log Foo(x=x)
+
+@external
+def foo(x: uint256):
+    log Foo(x=x)
+"""
+    # not the default account, the other tests deploy to the same addresses
+    sender = accounts[1].address
+    with boa.env.prank(sender):
+        with boa.env.expect_event("Foo", x=1):
+            contract = boa.loads(event_code, 1)
+
+        with boa.env.expect_event("Foo", x=2):
+            contract.foo(2)
+
+        with pytest.raises(ValueError, match="Foo"):
+            with boa.env.expect_event("Foo", x=2):
+                contract.foo(3)
+
+        def reject(*args, **kwargs):
+            raise RuntimeError("txn failed")
+
+        # the local simulation emits the events, but the node rejects the txns
+        monkeypatch.setattr(boa.env, "_send_txn", reject)
+        with pytest.raises(ValueError, match="no events"):
+            with boa.env.expect_event("Foo"):
+                with pytest.raises(RuntimeError, match="txn failed"):
+                    contract.foo(2)
+                with pytest.raises(RuntimeError, match="txn failed"):
+                    boa.loads(event_code, 1)

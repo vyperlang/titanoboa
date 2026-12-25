@@ -340,6 +340,12 @@ class NetworkEnv(Env):
         return address
 
     # OVERRIDES
+    def _record_logs(self, computation):
+        # called for the local simulation. the node can still reject the txn,
+        # so execute_code() and deploy() record the logs after sending it.
+        pass
+
+    # OVERRIDES
     def execute_code(
         self,
         to_address,
@@ -402,6 +408,8 @@ class NetworkEnv(Env):
                         f"panic: local computation succeeded but node didnt: {trace}"
                     )
 
+            super()._record_logs(computation)
+
         else:
             args = fixup_dict(
                 {
@@ -458,6 +466,7 @@ class NetworkEnv(Env):
         txdata, receipt, trace = self._send_txn(
             from_=sender, value=value, gas=gas, data=bytecode
         )
+        super()._record_logs(computation)
 
         create_address = Address(receipt["contractAddress"])
 
