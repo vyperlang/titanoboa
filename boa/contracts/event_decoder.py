@@ -60,6 +60,8 @@ def decode_log(
 
     # to investigate: is this a hotspot?
     tuple_typ = namedtuple(event_abi["name"], tuple_names, rename=True)  # type: ignore[misc]
+    # namedtuple renames fields like `_value`, keep the names from the abi
+    tuple_typ._abi_names = tuple(tuple_names)  # type: ignore[attr-defined]
 
     decoded_topics = []
     for topic_abi, topic_int in zip(topic_abis, log_entry.topics[1:]):
@@ -118,3 +120,17 @@ def decode_logs(env, entries, strict=True) -> list["RawLogEntry | NamedTuple"]:
             ret.append(decoded_log)
 
     return ret
+
+
+def event_matches(log: "RawLogEntry | NamedTuple", name: str, args, kwargs) -> bool:
+    # logs we could not decode have no name or fields to compare
+    if isinstance(log, RawLogEntry) or type(log).__name__ != name:
+        return False
+
+    address, *values = log
+    if len(args) > len(values) or any(a != v for a, v in zip(args, values)):
+        return False
+
+    fields = dict(zip(log._abi_names[1:], values))  # type: ignore[attr-defined]
+    fields["address"] = address
+    return all(k in fields and fields[k] == v for k, v in kwargs.items())
