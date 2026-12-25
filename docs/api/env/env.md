@@ -215,6 +215,29 @@ A wrapper class around py-evm which provides a "contract-centric" API. More deta
 
 ---
 
+## `expect_event`
+
+!!! function "`boa.env.expect_event(event, *args, **kwargs)`"
+
+    Check that the block emits an event. When the block ends and none of the
+    calls or deployments in it emitted a matching event, a `ValueError` lists
+    the events that were emitted instead.
+
+    `event` is the event name. Positional arguments are compared with the event
+    fields in order, keyword arguments by field name. Fields that are left out
+    are not checked. Use `address=` to check which contract emitted the event.
+
+    ```python
+    with boa.env.expect_event("Transfer", receiver=user, value=100):
+        token.transfer(user, 100)
+    ```
+
+    Events of calls that revert and of calls made with `simulate=True` do not
+    count. Events of contracts that are not registered in the environment
+    cannot be decoded, so they never match.
+
+---
+
 ## `gas_meter_class`
 
 !!! function "`boa.env.gas_meter_class(cls)`"
