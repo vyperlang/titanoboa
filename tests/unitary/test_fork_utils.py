@@ -1,7 +1,8 @@
 import pytest
 
 import boa
-from boa import NetworkEnv
+from boa import Env, NetworkEnv
+from boa.rpc import RPC
 
 address = "0x0000000000000000000000000000000000000065"
 
@@ -40,3 +41,20 @@ def test_storage():
     assert boa.env.get_storage(address, 0) == 0
     boa.env.set_storage(address, 0, storage)
     assert boa.env.get_storage(address, 0) == storage
+
+
+class MissingBlockRPC(RPC):
+    """An RPC which responds, but does not know any block."""
+
+    identifier = name = "http://missing-block"
+
+    def fetch(self, method, params):
+        return {"eth_chainId": "0x1", "eth_getBlockByNumber": None}[method]
+
+
+@pytest.mark.parametrize("block_identifier,expected", [("safe", "safe"), (100, "0x64")])
+def test_fork_block_not_found(block_identifier, expected):
+    with pytest.raises(ValueError, match=f"block '{expected}' not found"):
+        Env().fork_rpc(
+            MissingBlockRPC(), block_identifier=block_identifier, cache_dir=None
+        )

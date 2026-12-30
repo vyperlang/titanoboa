@@ -240,6 +240,12 @@ class AccountDBFork(AccountDB):
         self._block_info = self._rpc.fetch_uncached(
             "eth_getBlockByNumber", [block_identifier, False]
         )
+        if self._block_info is None:
+            raise ValueError(
+                f"Cannot fork from {self._rpc.name}: block {block_identifier!r} not"
+                " found. The RPC may not be synced, may not support this block tag,"
+                " or may not have the block."
+            )
         self._block_number = to_int(self._block_info["number"])
 
     @property
