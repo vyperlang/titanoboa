@@ -369,9 +369,12 @@ def check_boa_error_matches(error, *args, **kwargs):
             # if it's a dev reason on an assert statement, check that
             # we are actually handling the user assertion and not some other
             # error_detail.
+            actual = f"<compiler: {frame.error_detail}>"
+            if frame.error_detail == "user revert with reason":
+                actual += f" <vm_error: {frame.pretty_vm_reason}>"
             _check(
                 frame.error_detail in DEV_REASON_ALLOWED,
-                f"expected <{k}: {v}> but got <compiler: {frame.error_detail}>",
+                f"expected <{k}: {v}> but got {actual}",
             )
         _check(
             frame.dev_reason is not None

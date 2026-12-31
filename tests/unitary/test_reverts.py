@@ -80,6 +80,17 @@ def test_revert_wrong_reason_string(contract):
             contract.foo(1)
 
 
+def test_dev_reason_mismatch_shows_vm_reason(contract):
+    with pytest.raises(ValueError) as exc:
+        with boa.reverts(dev="x is not 4"):
+            contract.foo(3)
+
+    assert str(exc.value) == (
+        "expected <dev: x is not 4> but got <compiler: user revert with reason> "
+        "<vm_error: x is not 4>"
+    )
+
+
 def test_revert_multiline_statement(contract):
     with boa.reverts(reason="multiline"):
         contract.qux(1)
